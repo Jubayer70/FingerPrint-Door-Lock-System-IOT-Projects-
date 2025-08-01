@@ -1,0 +1,125 @@
+#include <Adafruit_Fingerprint.h>
+#include <HardwareSerial.h>
+#include <U8g2lib.h>
+#include <ESP32Servo.h>
+
+// U8g2 OLED Setup (I2C)
+U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0, /* reset=*/ U8X8_PIN_NONE, /* clock=*/ 22, /* data=*/ 21);
+
+// Fingerprint Sensor (Hardware Serial)
+HardwareSerial mySerial(2); // UART2 (RX=GPIO16, TX=GPIO17)
+Adafruit_Fingerprint finger = Adafruit_Fingerprint(&mySerial);
+
+// Servo
+#define SERVO_PIN 13
+Servo doorLock;
+
+// Buzzer
+#define BUZZER_PIN 14
+
+// System States
+enum SystemState { LOCKED, UNLOCKED, DENIED };
+SystemState currentState = LOCKED;
+
+void setup() {
+  Serial.begin(115200);
+  
+  // Initialize OLED
+  u8g2.begin();
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_ncenB08_tr); // Choose a font
+  u8g2.drawStr(0, 10, "Initializing...");
+  u8g2.sendBuffer();
+
+  // Initialize Fingerprint Sensor
+  mySerial.begin(57600, SERIAL_8N1, 16, 17);
+  finger.begin(57600);
+  if (!finger.verifyPassword()) {
+    showError("Sensor Error!");
+    while(1);
+  }
+
+  // Initialize Servo
+  doorLock.attach(SERVO_PIN);
+  doorLock.write(0); // Locked position
+
+  // Initialize Buzzer
+  pinMode(BUZZER_PIN, OUTPUT);
+
+  // Initial display
+  updateDisplay("Place finger", "to unlock");
+}
+
+void loop() {
+  int fingerprintID = getFingerprintID();
+  
+  if (fingerprintID != -1) {
+    unlockDoor();
+    delay(5000); // Keep door unlocked for 5 seconds
+    lockDoor();
+  }
+  delay(50);
+}
+
+// Fingerprint functions
+int getFingerprintID() {
+  uint8_t p = finger.getImage();
+  if (p != FINGERPRINT_OK) return -1;
+
+  p = finger.image2Tz();
+  if (p != FINGERPRINT_OK) return -1;
+
+  p = finger.fingerFastSearch();
+  if (p != FINGERPRINT_OK) {
+    accessDenied();
+    return -1;
+  }
+  return finger.fingerID;
+}
+
+// Door control functions
+void unlockDoor() {
+  doorLock.write(90); // Unlock position
+  currentState = UNLOCKED;
+  char msg[20];
+  sprintf(msg, "Welcome! ID:%d", finger.fingerID);
+  updateDisplay("Access Granted", msg);
+  beep(100);
+}
+
+void lockDoor() {
+  doorLock.write(0); // Lock position
+  currentState = LOCKED;
+  updateDisplay("Door Locked", "Place finger");
+}
+
+void accessDenied() {
+  currentState = DENIED;
+  updateDisplay("Access Denied", "Try again");
+  beep(300);
+  delay(1000);
+  updateDisplay("Door Locked", "Place finger");
+}
+
+// Display functions
+void updateDisplay(const char* line1, const char* line2) {
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_ncenB08_tr);
+  u8g2.drawStr(0, 15, line1);
+  u8g2.drawStr(0, 35, line2);
+  u8g2.sendBuffer();
+}
+
+void showError(const char* message) {
+  u8g2.clearBuffer();
+  u8g2.setFont(u8g2_font_ncenB10_tr);
+  u8g2.drawStr(0, 30, message);
+  u8g2.sendBuffer();
+}
+
+// Buzzer function
+void beep(int duration) {
+  digitalWrite(BUZZER_PIN, HIGH);
+  delay(duration);
+  digitalWrite(BUZZER_PIN, LOW);
+}
